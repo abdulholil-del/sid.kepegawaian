@@ -57,6 +57,8 @@ export interface DokumenPegawai {
   tanggalDokumen: string;
   tanggalKedaluwarsa?: string;
   fileName: string;
+  fileId?: string;
+  fileUrl?: string;
   statusVerifikasi: 'menunggu' | 'terverifikasi' | 'ditolak';
   catatanVerifikator?: string;
   uploadedAt: string;

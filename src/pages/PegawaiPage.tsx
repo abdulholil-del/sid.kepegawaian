@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CreditCard,
   Download,
@@ -42,6 +42,11 @@ export const PegawaiPage: React.FC<{
   const [editingPegawai, setEditingPegawai] = useState<Pegawai | null>(null);
   const [printBatchOpen, setPrintBatchOpen] = useState(false);
 
+  useEffect(() => {
+    setSearch(initialSearch);
+    setPage(1);
+  }, [initialSearch]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return pegawai.filter((p) => {
@@ -59,7 +64,8 @@ export const PegawaiPage: React.FC<{
   }, [pegawai, search, filterStatus, filterPtk]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const safePage = Math.min(page, totalPages);
+  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleSavePegawai = (data: Omit<Pegawai, 'id'>) => {
     if (editingPegawai) {
@@ -87,29 +93,69 @@ export const PegawaiPage: React.FC<{
     );
   };
 
+  const parseCsvRow = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
   const handleImportCsv = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result ?? '');
-      const lines = text.split(/\r?\n/).slice(1).filter((l) => l.trim());
+      const text = String(reader.result ?? '').replace(/^\uFEFF/, '');
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      if (lines.length < 2) {
+        alert('File CSV kosong atau tidak memiliki baris data.');
+        return;
+      }
+      const header = parseCsvRow(lines[0]).map((h) => h.toLowerCase());
+      const isNominatifFormat = header[0]?.includes('nip') && header[2]?.includes('nik');
       let added = 0;
-      lines.forEach((line) => {
-        const cols = line.split(',').map((c) => c.replace(/^"|"$/g, '').trim());
-        if (cols[0] && cols[1]?.length === 16) {
+      lines.slice(1).forEach((line) => {
+        const cols = parseCsvRow(line);
+        const nama = isNominatifFormat ? cols[3] : cols[0];
+        const nik = isNominatifFormat ? cols[2] : cols[1];
+        const nipRaw = isNominatifFormat ? cols[0] : cols[2];
+        const nip = nipRaw === '-' ? '' : (nipRaw ?? '');
+        const status = (isNominatifFormat ? cols[4] : cols[3]) as StatusKepegawaian;
+        const jabatan = (isNominatifFormat ? cols[6] : cols[4]) || 'Guru Mata Pelajaran';
+        if (nama && nik?.length === 16) {
           addPegawai({
             ...EMPTY_PEGAWAI_FORM,
-            nama: cols[0],
-            nik: cols[1],
-            nip: cols[2] ?? '',
-            statusKepegawaian: (cols[3] as StatusKepegawaian) || 'GTT',
-            jabatan: cols[4] || 'Guru Mata Pelajaran',
+            nama,
+            nik,
+            nip,
+            statusKepegawaian: status || 'GTT',
+            jabatan,
           });
           added++;
         }
       });
-      alert(`Berhasil mengimpor ${added} data pegawai dari CSV.`);
+      alert(
+        added > 0
+          ? `Berhasil mengimpor ${added} data pegawai dari CSV.`
+          : 'Tidak ada baris valid (pastikan Nama dan NIK 16 digit terisi).'
+      );
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -365,19 +411,19 @@ export const PegawaiPage: React.FC<{
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
+              disabled={safePage <= 1}
+              onClick={() => setPage(safePage - 1)}
               className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] disabled:opacity-40"
             >
               Sebelumnya
             </button>
             <span className="px-2 font-semibold text-[#1F2A37]">
-              {page} / {totalPages}
+              {safePage} / {totalPages}
             </span>
             <button
               type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              disabled={safePage >= totalPages}
+              onClick={() => setPage(safePage + 1)}
               className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] disabled:opacity-40"
             >
               Selanjutnya

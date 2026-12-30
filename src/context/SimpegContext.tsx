@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  callGasApi,
+  getGasToken,
+  getGasUrl,
+  setGasToken,
+  setGasUrl,
+} from '../services/gasApi';
 import {
   AuditLogEntry,
   CutiRequest,
@@ -77,7 +84,12 @@ const INITIAL_STATE: SimpegState = {
 interface SimpegContextValue extends SimpegState {
   currentUser: UserAccount | null;
   currentPegawai: Pegawai | null;
-  login: (username: string, password: string) => { ok: boolean; error?: string };
+  gasUrl: string;
+  syncStatus: 'local' | 'syncing' | 'synced' | 'error';
+  setGasEndpoint: (url: string) => void;
+  migrateLocalToDrive: () => Promise<{ ok: boolean; error?: string }>;
+  backupToDrive: () => Promise<{ ok: boolean; fileUrl?: string; fileName?: string; error?: string }>;
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   addPegawai: (p: Omit<Pegawai, 'id'>) => Pegawai;
   updatePegawai: (id: string, patch: Partial<Pegawai>) => void;
@@ -86,7 +98,7 @@ interface SimpegContextValue extends SimpegState {
   verifyDokumen: (id: string, status: 'terverifikasi' | 'ditolak', catatan?: string) => void;
   clockIn: (pegawaiId: string, lat: number, lng: number, jarakMeter: number) => void;
   clockOut: (pegawaiId: string) => void;
-  submitCuti: (c: Omit<CutiRequest, 'id' | 'status' | 'createdAt'>) => void;
+  submitCuti: (c: Omit<CutiRequest, 'id' | 'status' | 'createdAt'>) => { ok: boolean; error?: string };
   processCuti: (id: string, status: 'disetujui' | 'ditolak', catatanAdmin?: string) => void;
   submitPerubahanData: (req: Omit<PerubahanDataRequest, 'id' | 'status' | 'createdAt'>) => void;
   processPerubahanData: (id: string, status: 'disetujui' | 'ditolak') => void;
@@ -97,6 +109,7 @@ interface SimpegContextValue extends SimpegState {
   removeHariLibur: (id: string) => void;
   toggleChecklistPensiun: (pmId: string, index: number) => void;
   updateSettings: (patch: Partial<SchoolSettings>) => void;
+  updateUserAccount: (userId: string, patch: Partial<Pick<UserAccount, 'role' | 'status'>>) => void;
   resetPasswordUser: (userId: string, newPassword: string) => void;
   resetDemoData: () => void;
 }
@@ -114,22 +127,56 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return INITIAL_STATE;
   });
 
+  const [gasUrlState, setGasUrlState] = useState<string>(() => getGasUrl());
+  const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>(() =>
+    getGasUrl() ? 'synced' : 'local'
+  );
+  const prevStateRef = useRef<SimpegState>(state);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // ignore quota error
     }
-  }, [state]);
+
+    // Sinkronkan koleksi yang berubah ke Google Drive / Sheets jika GAS aktif
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+    if (!gasUrlState || !getGasToken() || !state.currentUserId) return;
+
+    const collections: (keyof SimpegState)[] = [
+      'users', 'pegawai', 'dokumen', 'presensi', 'cuti', 'riwayat',
+      'pensiunMutasi', 'kinerja', 'kebutuhanGuru', 'surat', 'pesan',
+      'perubahanData', 'hariLibur', 'auditLog',
+    ];
+    collections.forEach((col) => {
+      if (prev[col] !== state[col]) {
+        setSyncStatus('syncing');
+        callGasApi('syncCollection', { collection: col, rows: state[col] }, gasUrlState).then(
+          (r) => setSyncStatus(r.ok ? 'synced' : 'error')
+        );
+      }
+    });
+    if (prev.settings !== state.settings) {
+      setSyncStatus('syncing');
+      callGasApi('updateSettings', { settings: state.settings }, gasUrlState).then((r) =>
+        setSyncStatus(r.ok ? 'synced' : 'error')
+      );
+    }
+  }, [state, gasUrlState]);
 
   const currentUser = state.users.find((u) => u.id === state.currentUserId) ?? null;
   const currentPegawai =
     state.pegawai.find((p) => p.id === currentUser?.pegawaiId) ?? null;
 
+  const uid = (prefix: string) =>
+    `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
   const pushAudit = (prev: SimpegState, action: string, target: string, detail: string): AuditLogEntry[] => {
     const actor = prev.users.find((u) => u.id === prev.currentUserId)?.username ?? 'system';
     const entry: AuditLogEntry = {
-      id: `au-${Date.now()}`,
+      id: uid('au'),
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
       actor,
       action,
@@ -139,7 +186,27 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return [entry, ...prev.auditLog].slice(0, 100);
   };
 
-  const login: SimpegContextValue['login'] = (username, password) => {
+  const login: SimpegContextValue['login'] = async (username, password) => {
+    if (gasUrlState) {
+      setSyncStatus('syncing');
+      const res = await callGasApi<Partial<SimpegState>>('login', { username, password }, gasUrlState);
+      if (!res.ok || !res.user) {
+        setSyncStatus('error');
+        return { ok: false, error: res.error ?? 'Gagal login ke server Google Drive.' };
+      }
+      if (res.token) setGasToken(res.token);
+      const remoteUser = res.user as UserAccount;
+      const remoteData = res.data ?? {};
+      setState((prev) => ({
+        ...prev,
+        ...remoteData,
+        settings: remoteData.settings ? { ...prev.settings, ...remoteData.settings } : prev.settings,
+        currentUserId: remoteUser.id,
+      }));
+      setSyncStatus('synced');
+      return { ok: true };
+    }
+
     const found = state.users.find(
       (u) => u.username.toLowerCase() === username.trim().toLowerCase()
     );
@@ -170,14 +237,67 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isAdminRole = () =>
     currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
   const isSuperAdminRole = () => currentUser?.role === 'super_admin';
+  const canActOnPegawai = (pegawaiId: string) =>
+    isAdminRole() || (currentUser !== null && currentUser.pegawaiId === pegawaiId);
 
   const logout = () => {
+    setGasToken(null);
     setState((prev) => ({ ...prev, currentUserId: null }));
+  };
+
+  const setGasEndpoint = (url: string) => {
+    setGasUrl(url);
+    const clean = url.trim();
+    setGasUrlState(clean);
+    setSyncStatus(clean ? 'synced' : 'local');
+  };
+
+  const migrateLocalToDrive: SimpegContextValue['migrateLocalToDrive'] = async () => {
+    if (!isSuperAdminRole()) return { ok: false, error: 'Hanya Super Admin.' };
+    if (!gasUrlState) return { ok: false, error: 'URL Web App Google Apps Script belum diisi.' };
+    setSyncStatus('syncing');
+
+    // Jika belum ada token sesi GAS, login otomatis memakai akun aktif saat ini
+    if (!getGasToken() && currentUser) {
+      const loginRes = await callGasApi('login', {
+        username: currentUser.username,
+        password: currentUser.password,
+      }, gasUrlState);
+      if (loginRes.ok && loginRes.token) {
+        setGasToken(loginRes.token);
+      } else {
+        setSyncStatus('error');
+        return { ok: false, error: loginRes.error ?? 'Gagal autentikasi ke Google Apps Script.' };
+      }
+    }
+
+    const collections: (keyof SimpegState)[] = [
+      'users', 'pegawai', 'dokumen', 'presensi', 'cuti', 'riwayat',
+      'pensiunMutasi', 'kinerja', 'kebutuhanGuru', 'surat', 'pesan',
+      'perubahanData', 'hariLibur', 'auditLog',
+    ];
+    for (const col of collections) {
+      const res = await callGasApi('syncCollection', { collection: col, rows: state[col] }, gasUrlState);
+      if (!res.ok) {
+        setSyncStatus('error');
+        return { ok: false, error: `Gagal migrasi ${col}: ${res.error}` };
+      }
+    }
+    await callGasApi('updateSettings', { settings: state.settings }, gasUrlState);
+    setSyncStatus('synced');
+    return { ok: true };
+  };
+
+  const backupToDrive: SimpegContextValue['backupToDrive'] = async () => {
+    if (!isSuperAdminRole()) return { ok: false, error: 'Hanya Super Admin.' };
+    const res = await callGasApi<{ fileUrl: string; fileName: string }>('backupToDrive', {}, gasUrlState);
+    if (!res.ok || !res.data) return { ok: false, error: res.error ?? 'Backup gagal.' };
+    return { ok: true, fileUrl: res.data.fileUrl, fileName: res.data.fileName };
   };
 
   const addPegawai: SimpegContextValue['addPegawai'] = (p) => {
     if (!isAdminRole()) throw new Error('Akses ditolak');
-    const created: Pegawai = { ...p, id: `pg-${Date.now()}` };
+    const created: Pegawai = { ...p, id: uid('pg') };
     setState((prev) => ({
       ...prev,
       pegawai: [created, ...prev.pegawai],
@@ -205,9 +325,13 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addDokumen: SimpegContextValue['addDokumen'] = (d) => {
+    if (!currentUser) return;
+    const effectivePegawaiId = isAdminRole() ? d.pegawaiId : (currentUser.pegawaiId ?? '');
+    if (!effectivePegawaiId) return;
     const created: DokumenPegawai = {
       ...d,
-      id: `doc-${Date.now()}`,
+      pegawaiId: effectivePegawaiId,
+      id: uid('doc'),
       statusVerifikasi: 'menunggu',
       uploadedAt: new Date().toISOString().slice(0, 10),
     };
@@ -230,6 +354,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const clockIn: SimpegContextValue['clockIn'] = (pegawaiId, lat, lng, jarakMeter) => {
+    if (!canActOnPegawai(pegawaiId)) return;
     const today = '2026-12-17';
     const nowTime = new Date().toTimeString().slice(0, 5);
     const [h, m] = nowTime.split(':').map(Number);
@@ -237,7 +362,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const diffMin = h * 60 + m - (sh * 60 + sm + state.settings.toleransiMenit);
     const isLate = diffMin > 0;
     const record: PresensiRecord = {
-      id: `pr-${Date.now()}`,
+      id: uid('pr'),
       pegawaiId,
       tanggal: today,
       jamMasuk: nowTime,
@@ -255,6 +380,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const clockOut: SimpegContextValue['clockOut'] = (pegawaiId) => {
+    if (!canActOnPegawai(pegawaiId)) return;
     const today = '2026-12-17';
     const nowTime = new Date().toTimeString().slice(0, 5);
     setState((prev) => ({
@@ -267,9 +393,25 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const submitCuti: SimpegContextValue['submitCuti'] = (c) => {
+    if (!currentUser) return { ok: false, error: 'Sesi pengguna tidak valid.' };
+    const effectivePegawaiId = isAdminRole() ? c.pegawaiId : (currentUser.pegawaiId ?? '');
+    if (!effectivePegawaiId) return { ok: false, error: 'Profil pegawai belum tertaut.' };
+    if (c.tanggalSelesai < c.tanggalMulai) {
+      return { ok: false, error: 'Tanggal selesai tidak boleh sebelum tanggal mulai.' };
+    }
+    const overlap = state.cuti.some(
+      (existing) =>
+        existing.pegawaiId === effectivePegawaiId &&
+        (existing.status === 'diajukan' || existing.status === 'disetujui') &&
+        !(c.tanggalSelesai < existing.tanggalMulai || c.tanggalMulai > existing.tanggalSelesai)
+    );
+    if (overlap) {
+      return { ok: false, error: 'Tanggal pengajuan tumpang tindih dengan cuti yang sudah ada.' };
+    }
     const created: CutiRequest = {
       ...c,
-      id: `ct-${Date.now()}`,
+      pegawaiId: effectivePegawaiId,
+      id: uid('ct'),
       status: 'diajukan',
       createdAt: new Date().toISOString().slice(0, 10),
     };
@@ -278,25 +420,53 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cuti: [created, ...prev.cuti],
       auditLog: pushAudit(prev, 'SUBMIT_CUTI', created.id, `Pengajuan cuti ${created.jenisCuti}`),
     }));
+    return { ok: true };
   };
 
   const processCuti: SimpegContextValue['processCuti'] = (id, status, catatanAdmin) => {
     if (!isAdminRole()) return;
     const nomorSurat = status === 'disetujui' ? `850/CT-SMK3/${Math.floor(100 + Math.random() * 899)}` : undefined;
     const qrToken = status === 'disetujui' ? `QR-CT-${Date.now().toString().slice(-6)}` : undefined;
-    setState((prev) => ({
-      ...prev,
-      cuti: prev.cuti.map((c) =>
-        c.id === id ? { ...c, status, catatanAdmin, nomorSurat, qrToken } : c
-      ),
-      auditLog: pushAudit(prev, 'PROCESS_CUTI', id, `Cuti ${status}`),
-    }));
+    setState((prev) => {
+      const targetCuti = prev.cuti.find((c) => c.id === id);
+      const targetPegawai = targetCuti
+        ? prev.pegawai.find((p) => p.id === targetCuti.pegawaiId)
+        : undefined;
+      const nextSurat =
+        status === 'disetujui' && targetCuti && nomorSurat && qrToken
+          ? [
+              {
+                id: uid('sr'),
+                nomorSurat,
+                jenisSurat: 'Surat Izin Cuti',
+                perihal: `Persetujuan Cuti ${targetCuti.jenisCuti} a.n. ${targetPegawai?.nama ?? targetCuti.pegawaiId}`,
+                pegawaiId: targetCuti.pegawaiId,
+                tanggalSurat: new Date().toISOString().slice(0, 10),
+                qrToken,
+                penandatangan: prev.settings.kepalaSekolahNama,
+              },
+              ...prev.surat,
+            ]
+          : prev.surat;
+      return {
+        ...prev,
+        cuti: prev.cuti.map((c) =>
+          c.id === id ? { ...c, status, catatanAdmin, nomorSurat, qrToken } : c
+        ),
+        surat: nextSurat,
+        auditLog: pushAudit(prev, 'PROCESS_CUTI', id, `Cuti ${status}`),
+      };
+    });
   };
 
   const submitPerubahanData: SimpegContextValue['submitPerubahanData'] = (req) => {
+    if (!currentUser) return;
+    const effectivePegawaiId = isAdminRole() ? req.pegawaiId : (currentUser.pegawaiId ?? '');
+    if (!effectivePegawaiId) return;
     const created: PerubahanDataRequest = {
       ...req,
-      id: `pd-${Date.now()}`,
+      pegawaiId: effectivePegawaiId,
+      id: uid('pd'),
       status: 'menunggu',
       createdAt: new Date().toISOString().slice(0, 10),
     };
@@ -330,7 +500,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!isAdminRole()) throw new Error('Akses ditolak');
     const created: SuratSK = {
       ...s,
-      id: `sr-${Date.now()}`,
+      id: uid('sr'),
       qrToken: `QR-SK-${Date.now().toString().slice(-6)}`,
     };
     setState((prev) => ({
@@ -342,19 +512,25 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addPesan: SimpegContextValue['addPesan'] = (p) => {
+    if (!currentUser) return;
     const created: PengumumanPesan = {
       ...p,
-      id: `ps-${Date.now()}`,
+      tipe: isAdminRole() ? p.tipe : 'pesan',
+      pengirim: currentUser.namaTampilan,
+      penerimaGrup: isAdminRole() ? p.penerimaGrup : 'Admin TU',
+      id: uid('ps'),
       tanggal: new Date().toISOString().slice(0, 10),
       dibaca: false,
     };
     setState((prev) => ({
       ...prev,
       pesan: [created, ...prev.pesan],
+      auditLog: pushAudit(prev, 'SEND_MESSAGE', created.penerimaGrup, created.judul),
     }));
   };
 
   const markPesanRead: SimpegContextValue['markPesanRead'] = (id) => {
+    if (!currentUser) return;
     setState((prev) => ({
       ...prev,
       pesan: prev.pesan.map((p) => (p.id === id ? { ...p, dibaca: true } : p)),
@@ -365,7 +541,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!isAdminRole()) return;
     setState((prev) => ({
       ...prev,
-      hariLibur: [...prev.hariLibur, { ...h, id: `hl-${Date.now()}` }],
+      hariLibur: [...prev.hariLibur, { ...h, id: uid('hl') }],
     }));
   };
 
@@ -403,6 +579,18 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }));
   };
 
+  const updateUserAccount: SimpegContextValue['updateUserAccount'] = (userId, patch) => {
+    if (!isSuperAdminRole()) return;
+    if (userId === currentUser?.id && (patch.role !== undefined || patch.status !== undefined)) {
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
+      auditLog: pushAudit(prev, 'UPDATE_USER', userId, 'Memperbarui peran/status akun'),
+    }));
+  };
+
   const resetPasswordUser: SimpegContextValue['resetPasswordUser'] = (userId, newPassword) => {
     if (!isSuperAdminRole()) return;
     setState((prev) => ({
@@ -424,6 +612,11 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...state,
         currentUser,
         currentPegawai,
+        gasUrl: gasUrlState,
+        syncStatus,
+        setGasEndpoint,
+        migrateLocalToDrive,
+        backupToDrive,
         login,
         logout,
         addPegawai,
@@ -444,6 +637,7 @@ export const SimpegProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         removeHariLibur,
         toggleChecklistPensiun,
         updateSettings,
+        updateUserAccount,
         resetPasswordUser,
         resetDemoData,
       }}

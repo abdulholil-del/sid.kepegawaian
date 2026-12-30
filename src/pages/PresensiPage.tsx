@@ -54,10 +54,13 @@ export const PresensiPage: React.FC = () => {
   }, [presensi, selectedDate, isAdmin, currentPegawai, filterStatus]);
 
   const allDay = presensi.filter((r) => r.tanggal === selectedDate);
-  const hadirCount = allDay.filter((r) => r.status === 'hadir').length;
-  const lateCount = allDay.filter((r) => r.status === 'terlambat').length;
-  const cutiIzinCount = allDay.filter((r) => ['cuti', 'izin', 'sakit'].includes(r.status)).length;
-  const dlCount = allDay.filter((r) => r.status === 'dinas_luar').length;
+  const kpiSource = isAdmin
+    ? allDay
+    : presensi.filter((r) => currentPegawai && r.pegawaiId === currentPegawai.id);
+  const hadirCount = kpiSource.filter((r) => r.status === 'hadir').length;
+  const lateCount = kpiSource.filter((r) => r.status === 'terlambat').length;
+  const cutiIzinCount = kpiSource.filter((r) => ['cuti', 'izin', 'sakit'].includes(r.status)).length;
+  const dlCount = kpiSource.filter((r) => r.status === 'dinas_luar').length;
 
   const handleLocateGps = () => {
     if (!navigator.geolocation) {
@@ -121,7 +124,11 @@ export const PresensiPage: React.FC = () => {
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard title="Total Terdaftar" value={pegawai.length} icon={<Users className="w-5 h-5" />} />
+        <MetricCard
+          title={isAdmin ? 'Total Terdaftar' : 'Catatan Presensi Saya'}
+          value={isAdmin ? pegawai.length : kpiSource.length}
+          icon={<Users className="w-5 h-5" />}
+        />
         <MetricCard
           title="Tepat Waktu"
           value={hadirCount}
@@ -272,7 +279,7 @@ export const PresensiPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handleLocateGps}
@@ -285,11 +292,23 @@ export const PresensiPage: React.FC = () => {
                 type="button"
                 onClick={() =>
                   setCoords({
+                    lat: settings.latSekolah,
+                    lng: settings.lngSekolah,
+                  })
+                }
+                className="py-2 px-2.5 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#167A45] hover:bg-emerald-50"
+              >
+                Di Sekolah
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCoords({
                     lat: settings.latSekolah + 0.0012,
                     lng: settings.lngSekolah + 0.0012,
                   })
                 }
-                className="py-2 px-3 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#5B6B7C] hover:bg-slate-50"
+                className="py-2 px-2.5 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#5B6B7C] hover:bg-slate-50"
               >
                 Simulasi Luar
               </button>

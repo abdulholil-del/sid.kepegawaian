@@ -57,7 +57,7 @@ export const CutiPage: React.FC = () => {
       setError(`Saldo cuti tahunan tidak mencukupi (tersisa ${sisaKuota} hari).`);
       return;
     }
-    submitCuti({
+    const res = submitCuti({
       pegawaiId: targetPegawaiId,
       jenisCuti,
       tanggalMulai: mulai,
@@ -66,6 +66,10 @@ export const CutiPage: React.FC = () => {
       alasan,
       alamatSelamaCuti: alamat,
     });
+    if (!res.ok) {
+      setError(res.error ?? 'Gagal mengajukan cuti.');
+      return;
+    }
     setAlasan('');
     setError('');
     setModalOpen(false);
@@ -158,7 +162,11 @@ export const CutiPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => processCuti(c.id, 'ditolak', 'Ditolak Admin TU')}
+                              onClick={() => {
+                                const note = prompt('Catatan penolakan cuti (opsional):');
+                                if (note === null) return;
+                                processCuti(c.id, 'ditolak', note.trim() || 'Ditolak Admin TU');
+                              }}
                               className="px-2.5 py-1 rounded-lg bg-[#FDECEC] text-[#C53030] text-xs font-semibold inline-flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" />

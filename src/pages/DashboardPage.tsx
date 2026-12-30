@@ -16,8 +16,11 @@ import { MetricCard, StatusBadge } from '../components/ui/Primitives';
 import {
   formatNamaLengkap,
   formatTanggalId,
+  hitungBupTanggal,
   hitungJatuhTempoKgb,
+  hitungJatuhTempoPangkat,
   hitungKelengkapanSkor,
+  isMessageVisibleToUser,
 } from '../utils/kepegawaian';
 import { PageKey } from '../components/layout/AppShell';
 
@@ -32,11 +35,14 @@ export const DashboardPage: React.FC<{
     cuti,
     dokumen,
     pesan,
+    auditLog,
     settings,
   } = useSimpeg();
 
   const role = currentUser?.role ?? 'user';
   const today = '2026-12-17';
+
+  const visiblePesan = pesan.filter((p) => isMessageVisibleToUser(p, currentUser, currentPegawai));
 
   const todayPresensi = presensi.filter((p) => p.tanggal === today);
   const hadirCount = todayPresensi.filter((p) => p.status === 'hadir' || p.status === 'terlambat').length;
@@ -237,7 +243,7 @@ export const DashboardPage: React.FC<{
               </button>
             </div>
             <div className="space-y-3">
-              {pesan.slice(0, 3).map((item) => (
+              {visiblePesan.slice(0, 3).map((item) => (
                 <div
                   key={item.id}
                   className="p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex items-start justify-between gap-3"
@@ -260,81 +266,203 @@ export const DashboardPage: React.FC<{
 
         {/* Right 5 cols: Jatuh Tempo KGB & Antrean */}
         <div className="lg:col-span-5 space-y-6">
-          <div className="card-elevated p-5">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#1F2A37]">
-                  Pemantauan Jatuh Tempo KGB
-                </h2>
-                <p className="text-xs text-[#5B6B7C]">Otomatis dihitung +2 tahun dari TMT KGB</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('duk')}
-                className="text-xs font-semibold text-[#0B4F9E] hover:underline"
-              >
-                Buka DUK & KGB
-              </button>
-            </div>
-            <div className="divide-y divide-[#E2E8F0]">
-              {kgbDueSoon.map(({ pegawai: p, due }) => (
-                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-[#1F2A37] truncate">
-                      {formatNamaLengkap(p)}
+          {role === 'user' ? (
+            <>
+              <div className="card-elevated p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                      Pengingat Karier Saya
+                    </h2>
+                    <p className="text-xs text-[#5B6B7C]">Proyeksi KGB, pangkat & pensiun pribadi</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('profil')}
+                    className="text-xs font-semibold text-[#0B4F9E] hover:underline"
+                  >
+                    Lihat Profil
+                  </button>
+                </div>
+                {currentPegawai && (
+                  <div className="space-y-2.5">
+                    <div className="p-3 rounded-xl bg-[#FEF8E7] border border-[#F8DF9C] flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#9A6700]">Jatuh Tempo KGB</span>
+                      <span className="text-xs font-bold text-[#1F2A37]">
+                        {formatTanggalId(hitungJatuhTempoKgb(currentPegawai.tmtKgbTerakhir))}
+                      </span>
                     </div>
-                    <div className="text-[11px] text-[#5B6B7C]">
-                      {p.golonganRuang} • NIP {p.nip || '-'}
+                    <div className="p-3 rounded-xl bg-[#EEF5FC] border border-[#C7DDF6] flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#0B4F9E]">Estimasi Naik Pangkat</span>
+                      <span className="text-xs font-bold text-[#1F2A37]">
+                        {formatTanggalId(hitungJatuhTempoPangkat(currentPegawai.tmtPangkat))}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#5B6B7C]">Batas Usia Pensiun</span>
+                      <span className="text-xs font-bold text-[#1F2A37]">
+                        {formatTanggalId(hitungBupTanggal(currentPegawai))}
+                      </span>
                     </div>
                   </div>
-                  <StatusBadge tone="warning">{formatTanggalId(due)}</StatusBadge>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {role !== 'user' && (
-            <div className="card-elevated p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-display text-base font-semibold text-[#1F2A37]">
-                  Antrean Cuti Menunggu
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('cuti')}
-                  className="text-xs font-semibold text-[#0B4F9E] hover:underline"
-                >
-                  Proses
-                </button>
+                )}
               </div>
-              {cutiCount === 0 ? (
-                <p className="text-xs text-[#5B6B7C]">Tidak ada pengajuan cuti yang menunggu.</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {cuti
-                    .filter((c) => c.status === 'diajukan')
-                    .map((c) => {
-                      const pg = pegawai.find((p) => p.id === c.pegawaiId);
-                      return (
+
+              <div className="card-elevated p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                    Pengajuan Cuti Saya
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('cuti')}
+                    className="text-xs font-semibold text-[#0B4F9E] hover:underline"
+                  >
+                    Kelola
+                  </button>
+                </div>
+                {cuti.filter((c) => c.pegawaiId === currentPegawai?.id).length === 0 ? (
+                  <p className="text-xs text-[#5B6B7C]">Belum ada riwayat pengajuan cuti.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {cuti
+                      .filter((c) => c.pegawaiId === currentPegawai?.id)
+                      .slice(0, 3)
+                      .map((c) => (
                         <div
                           key={c.id}
                           className="p-3 rounded-xl border border-[#E2E8F0] flex items-center justify-between gap-2"
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#1F2A37] truncate">
-                              {pg ? formatNamaLengkap(pg) : c.pegawaiId}
+                          <div>
+                            <div className="text-xs font-semibold text-[#1F2A37]">
+                              Cuti {c.jenisCuti} ({c.jumlahHariKerja} hari)
                             </div>
                             <div className="text-[11px] text-[#5B6B7C]">
-                              Cuti {c.jenisCuti} • {c.jumlahHariKerja} hari ({formatTanggalId(c.tanggalMulai)})
+                              {formatTanggalId(c.tanggalMulai)} – {formatTanggalId(c.tanggalSelesai)}
                             </div>
                           </div>
-                          <StatusBadge tone="warning">Menunggu</StatusBadge>
+                          <StatusBadge
+                            tone={
+                              c.status === 'disetujui'
+                                ? 'success'
+                                : c.status === 'ditolak'
+                                ? 'danger'
+                                : 'warning'
+                            }
+                          >
+                            {c.status}
+                          </StatusBadge>
                         </div>
-                      );
-                    })}
+                      ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="card-elevated p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                      Pemantauan Jatuh Tempo KGB
+                    </h2>
+                    <p className="text-xs text-[#5B6B7C]">Otomatis dihitung +2 tahun dari TMT KGB</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('duk')}
+                    className="text-xs font-semibold text-[#0B4F9E] hover:underline"
+                  >
+                    Buka DUK & KGB
+                  </button>
+                </div>
+                <div className="divide-y divide-[#E2E8F0]">
+                  {kgbDueSoon.map(({ pegawai: p, due }) => (
+                    <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#1F2A37] truncate">
+                          {formatNamaLengkap(p)}
+                        </div>
+                        <div className="text-[11px] text-[#5B6B7C]">
+                          {p.golonganRuang} • NIP {p.nip || '-'}
+                        </div>
+                      </div>
+                      <StatusBadge tone="warning">{formatTanggalId(due)}</StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card-elevated p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                    Antrean Cuti Menunggu
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('cuti')}
+                    className="text-xs font-semibold text-[#0B4F9E] hover:underline"
+                  >
+                    Proses
+                  </button>
+                </div>
+                {cutiCount === 0 ? (
+                  <p className="text-xs text-[#5B6B7C]">Tidak ada pengajuan cuti yang menunggu.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {cuti
+                      .filter((c) => c.status === 'diajukan')
+                      .map((c) => {
+                        const pg = pegawai.find((p) => p.id === c.pegawaiId);
+                        return (
+                          <div
+                            key={c.id}
+                            className="p-3 rounded-xl border border-[#E2E8F0] flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[#1F2A37] truncate">
+                                {pg ? formatNamaLengkap(pg) : c.pegawaiId}
+                              </div>
+                              <div className="text-[11px] text-[#5B6B7C]">
+                                Cuti {c.jenisCuti} • {c.jumlahHariKerja} hari ({formatTanggalId(c.tanggalMulai)})
+                              </div>
+                            </div>
+                            <StatusBadge tone="warning">Menunggu</StatusBadge>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              {role === 'super_admin' && (
+                <div className="card-elevated p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                      Audit Log Sistem Terbaru
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('pengaturan')}
+                      className="text-xs font-semibold text-[#0B4F9E] hover:underline"
+                    >
+                      Kelola Sistem
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {auditLog.slice(0, 4).map((log) => (
+                      <div key={log.id} className="text-xs flex items-center justify-between gap-2 py-1 border-b border-[#E2E8F0] last:border-0">
+                        <div className="min-w-0 truncate">
+                          <span className="font-semibold text-[#0B4F9E]">{log.actor}</span>{' '}
+                          <span className="text-[#5B6B7C]">{log.detail}</span>
+                        </div>
+                        <span className="text-[10px] text-[#5B6B7C] tabular-nums shrink-0">{log.timestamp}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
       </div>

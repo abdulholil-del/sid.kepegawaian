@@ -13,10 +13,19 @@ import {
 } from '../utils/kepegawaian';
 
 export const DukKgbPage: React.FC = () => {
-  const { pegawai, settings } = useSimpeg();
+  const { currentUser, currentPegawai, pegawai, settings } = useSimpeg();
   const [tab, setTab] = useState<'duk' | 'kgb' | 'pangkat'>('duk');
+  const isAdmin = currentUser?.role !== 'user';
 
-  const dukList = sortDuk(pegawai.filter((p) => p.statusKepegawaian === 'PNS' || p.statusKepegawaian === 'PPPK'));
+  const fullDukList = sortDuk(
+    pegawai.filter((p) => p.statusKepegawaian === 'PNS' || p.statusKepegawaian === 'PPPK')
+  );
+  const dukList = isAdmin
+    ? fullDukList
+    : fullDukList.filter((p) => currentPegawai && p.id === currentPegawai.id);
+  const myDukRank = currentPegawai
+    ? fullDukList.findIndex((p) => p.id === currentPegawai.id) + 1
+    : 0;
 
   const handleExportDuk = () => {
     exportToCsv(
@@ -46,27 +55,33 @@ export const DukKgbPage: React.FC = () => {
             Daftar Urut Kepangkatan (DUK), KGB & Pangkat
           </h1>
           <p className="text-xs text-blue-100 mt-1">
-            Pengurutan otomatis berdasarkan golongan ruang, TMT pangkat, masa kerja, dan jadwal KGB 2 tahunan.
+            {isAdmin
+              ? 'Pengurutan otomatis berdasarkan golongan ruang, TMT pangkat, masa kerja, dan jadwal KGB 2 tahunan.'
+              : myDukRank > 0
+              ? `Posisi peringkat DUK Anda saat ini: #${myDukRank} dari ${fullDukList.length} ASN terdaftar.`
+              : 'Informasi kepangkatan, jadwal KGB 2 tahunan, dan proyeksi kenaikan pangkat pribadi.'}
           </p>
         </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={handleExportDuk}
-            className="px-3.5 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Download className="w-4 h-4" />
-            <span>Ekspor CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-4 py-2.5 rounded-lg bg-[#F2B705] text-[#0B1528] text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Cetak Resmi F4</span>
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleExportDuk}
+              className="px-3.5 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              <span>Ekspor CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2.5 rounded-lg bg-[#F2B705] text-[#0B1528] text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Cetak Resmi F4</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex gap-2 no-print">
@@ -117,7 +132,9 @@ export const DukKgbPage: React.FC = () => {
             <tbody className="divide-y divide-[#E2E8F0] text-sm">
               {dukList.map((p, idx) => (
                 <tr key={p.id} className="hover:bg-[#F8FAFC]">
-                  <td className="py-3 px-4 text-xs font-bold tabular-nums">{idx + 1}</td>
+                  <td className="py-3 px-4 text-xs font-bold tabular-nums">
+                    {isAdmin ? idx + 1 : myDukRank || 1}
+                  </td>
                   <td className="py-3 px-4">
                     <div className="text-xs font-semibold text-[#1F2A37]">{formatNamaLengkap(p)}</div>
                     <div className="text-[11px] text-[#5B6B7C] tabular-nums">{p.nip || '-'}</div>

@@ -1,4 +1,4 @@
-import { Pegawai } from '../types/simpeg';
+import { Pegawai, PengumumanPesan, UserAccount } from '../types/simpeg';
 
 const GOLONGAN_ORDER: Record<string, number> = {
   'IV/e': 17, 'IV/d': 16, 'IV/c': 15, 'IV/b': 14, 'IV/a': 13,
@@ -23,9 +23,9 @@ export function getInisial(nama: string): string {
 
 export function addYearsIso(dateIso: string, years: number): string {
   if (!dateIso) return '-';
-  const d = new Date(dateIso);
+  const d = new Date(`${dateIso}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return '-';
-  d.setFullYear(d.getFullYear() + years);
+  d.setUTCFullYear(d.getUTCFullYear() + years);
   return d.toISOString().slice(0, 10);
 }
 
@@ -72,18 +72,18 @@ export function sortDuk(list: Pegawai[]): Pegawai[] {
 
 export function hitungHariKerja(mulai: string, selesai: string, holidayDates: string[]): number {
   if (!mulai || !selesai) return 0;
-  const start = new Date(mulai);
-  const end = new Date(selesai);
-  if (end < start) return 0;
+  const start = new Date(`${mulai}T00:00:00Z`);
+  const end = new Date(`${selesai}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
   let count = 0;
   const cur = new Date(start);
   while (cur <= end) {
-    const day = cur.getDay();
+    const day = cur.getUTCDay();
     const iso = cur.toISOString().slice(0, 10);
     if (day !== 0 && day !== 6 && !holidayDates.includes(iso)) {
       count++;
     }
-    cur.setDate(cur.getDate() + 1);
+    cur.setUTCDate(cur.getUTCDate() + 1);
   }
   return count;
 }
@@ -101,9 +101,36 @@ export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: 
 
 export function formatTanggalId(iso: string): string {
   if (!iso || iso === '-') return '-';
-  const d = new Date(iso);
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00Z` : iso;
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export function isMessageVisibleToUser(
+  msg: PengumumanPesan,
+  user: UserAccount | null,
+  pegawai: Pegawai | null
+): boolean {
+  if (!user) return false;
+  if (msg.penerimaGrup === 'Semua Pegawai') return true;
+  const fullName = pegawai ? formatNamaLengkap(pegawai) : '';
+  if (msg.pengirim === user.namaTampilan || (fullName && msg.pengirim === fullName)) return true;
+  if (msg.penerimaGrup === user.namaTampilan || (fullName && msg.penerimaGrup === fullName)) return true;
+  if (user.role === 'super_admin' || user.role === 'admin') {
+    return (
+      msg.penerimaGrup === 'Admin TU' ||
+      msg.tipe === 'pengumuman' ||
+      msg.pengirim.includes('KTU') ||
+      msg.pengirim.includes('Admin')
+    );
+  }
+  return false;
 }
 
 export function exportToCsv(filename: string, headers: string[], rows: (string | number)[][]): void {

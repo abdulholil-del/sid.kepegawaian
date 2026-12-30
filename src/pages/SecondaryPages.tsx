@@ -211,26 +211,34 @@ export const MutasiPensiunPage: React.FC = () => {
 };
 
 export const KinerjaKebutuhanPage: React.FC = () => {
-  const { pegawai, kinerja, kebutuhanGuru } = useSimpeg();
+  const { currentUser, currentPegawai, pegawai, kinerja, kebutuhanGuru } = useSimpeg();
+  const isAdmin = currentUser?.role !== 'user';
+  const visibleKinerja = isAdmin
+    ? kinerja
+    : kinerja.filter((k) => currentPegawai && k.pegawaiId === currentPegawai.id);
 
   return (
     <div className="space-y-6">
       <div className="banner-gradient rounded-2xl p-6 text-white">
         <div className="text-xs font-semibold text-[#F2B705] uppercase tracking-wider mb-1">
-          Kinerja & Analisis Kebutuhan (M10 & M13)
+          {isAdmin ? 'Kinerja & Analisis Kebutuhan (M10 & M13)' : 'Evaluasi Kinerja Pribadi (M10)'}
         </div>
         <h1 className="font-display text-2xl font-bold">
-          Penilaian Kinerja (SKP/PKG) & Kebutuhan Guru
+          {isAdmin
+            ? 'Penilaian Kinerja (SKP/PKG) & Kebutuhan Guru'
+            : 'Penilaian Kinerja (SKP/PKG) & Jam Diklat Saya'}
         </h1>
         <p className="text-xs text-blue-100 mt-1">
-          Rekap nilai SKP/PKG/Disiplin serta analisis rasio kebutuhan guru per mata pelajaran kejuruan.
+          {isAdmin
+            ? 'Rekap nilai SKP/PKG/Disiplin serta analisis rasio kebutuhan guru per mata pelajaran kejuruan.'
+            : 'Rekap hasil penilaian SKP, PKG, kedisiplinan, serta capaian jam pelatihan pribadi.'}
         </p>
       </div>
 
       <div className="card-elevated overflow-hidden">
         <div className="px-5 py-4 border-b border-[#E2E8F0]">
           <h2 className="font-display text-base font-semibold text-[#1F2A37]">
-            Rekapitulasi Penilaian Kinerja Pegawai (Tahun 2025)
+            Rekapitulasi Penilaian Kinerja {isAdmin ? 'Pegawai' : 'Saya'} (Tahun 2025)
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -247,90 +255,100 @@ export const KinerjaKebutuhanPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] text-xs">
-              {kinerja.map((k) => {
-                const pg = pegawai.find((p) => p.id === k.pegawaiId);
-                return (
-                  <tr key={k.id}>
-                    <td className="py-3 px-4 font-semibold">{pg ? formatNamaLengkap(pg) : k.pegawaiId}</td>
-                    <td className="py-3 px-4 tabular-nums">{k.nilaiSkp}</td>
-                    <td className="py-3 px-4 tabular-nums">{k.nilaiPkg}</td>
-                    <td className="py-3 px-4 tabular-nums">{k.nilaiDisiplin}</td>
-                    <td className="py-3 px-4 font-bold text-[#0B4F9E] tabular-nums">{k.nilaiAkhir}</td>
-                    <td className="py-3 px-4 tabular-nums">{k.jamDiklat} JP</td>
-                    <td className="py-3 px-4">
-                      <StatusBadge tone={k.predikat === 'Sangat Baik' ? 'success' : 'info'}>
-                        {k.predikat}
-                      </StatusBadge>
-                    </td>
-                  </tr>
-                );
-              })}
+              {visibleKinerja.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-[#5B6B7C]">
+                    Belum ada data penilaian kinerja untuk akun ini.
+                  </td>
+                </tr>
+              ) : (
+                visibleKinerja.map((k) => {
+                  const pg = pegawai.find((p) => p.id === k.pegawaiId);
+                  return (
+                    <tr key={k.id}>
+                      <td className="py-3 px-4 font-semibold">{pg ? formatNamaLengkap(pg) : k.pegawaiId}</td>
+                      <td className="py-3 px-4 tabular-nums">{k.nilaiSkp}</td>
+                      <td className="py-3 px-4 tabular-nums">{k.nilaiPkg}</td>
+                      <td className="py-3 px-4 tabular-nums">{k.nilaiDisiplin}</td>
+                      <td className="py-3 px-4 font-bold text-[#0B4F9E] tabular-nums">{k.nilaiAkhir}</td>
+                      <td className="py-3 px-4 tabular-nums">{k.jamDiklat} JP</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge tone={k.predikat === 'Sangat Baik' ? 'success' : 'info'}>
+                          {k.predikat}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      <div className="card-elevated overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#1F2A37]">
-              Analisis Kebutuhan Guru Produktif & Umum (M13)
-            </h2>
-            <p className="text-xs text-[#5B6B7C]">Perhitungan otomatis berdasarkan rombel × jam per minggu ÷ 24 JP</p>
+      {isAdmin && (
+        <div className="card-elevated overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#1F2A37]">
+                Analisis Kebutuhan Guru Produktif & Umum (M13)
+              </h2>
+              <p className="text-xs text-[#5B6B7C]">Perhitungan otomatis berdasarkan rombel × jam per minggu ÷ 24 JP</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                exportToCsv(
+                  'analisis_kebutuhan_guru.csv',
+                  ['Mapel/Jurusan', 'Rombel', 'Jam/Minggu', 'Guru Dibutuhkan', 'Guru Tersedia', 'Selisih'],
+                  kebutuhanGuru.map((r) => {
+                    const butuh = Math.ceil((r.rombel * r.jamPerMinggu) / 24);
+                    return [r.mapelJurusan, r.rombel, r.jamPerMinggu, butuh, r.guruTersedia, r.guruTersedia - butuh];
+                  })
+                )
+              }
+              className="px-3 py-1.5 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0B4F9E]"
+            >
+              Ekspor CSV
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              exportToCsv(
-                'analisis_kebutuhan_guru.csv',
-                ['Mapel/Jurusan', 'Rombel', 'Jam/Minggu', 'Guru Dibutuhkan', 'Guru Tersedia', 'Selisih'],
-                kebutuhanGuru.map((r) => {
-                  const butuh = Math.ceil((r.rombel * r.jamPerMinggu) / 24);
-                  return [r.mapelJurusan, r.rombel, r.jamPerMinggu, butuh, r.guruTersedia, r.guruTersedia - butuh];
-                })
-              )
-            }
-            className="px-3 py-1.5 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0B4F9E]"
-          >
-            Ekspor CSV
-          </button>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold text-[#5B6B7C] uppercase">
+                  <th className="py-3 px-4">Mapel / Program Keahlian</th>
+                  <th className="py-3 px-4">Rombel</th>
+                  <th className="py-3 px-4">Total JP</th>
+                  <th className="py-3 px-4">Dibutuhkan (24 JP)</th>
+                  <th className="py-3 px-4">Tersedia</th>
+                  <th className="py-3 px-4">Status Formasi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] text-xs">
+                {kebutuhanGuru.map((row) => {
+                  const totalJp = row.rombel * row.jamPerMinggu;
+                  const butuh = Math.ceil(totalJp / 24);
+                  const selisih = row.guruTersedia - butuh;
+                  return (
+                    <tr key={row.id}>
+                      <td className="py-3 px-4 font-semibold text-[#1F2A37]">{row.mapelJurusan}</td>
+                      <td className="py-3 px-4 tabular-nums">{row.rombel}</td>
+                      <td className="py-3 px-4 tabular-nums">{totalJp} JP</td>
+                      <td className="py-3 px-4 font-semibold tabular-nums">{butuh} Guru</td>
+                      <td className="py-3 px-4 tabular-nums">{row.guruTersedia} Guru</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge tone={selisih >= 0 ? 'success' : 'danger'}>
+                          {selisih === 0 ? 'Ideal (0)' : selisih > 0 ? `Lebih (+${selisih})` : `Kurang (${selisih})`}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold text-[#5B6B7C] uppercase">
-                <th className="py-3 px-4">Mapel / Program Keahlian</th>
-                <th className="py-3 px-4">Rombel</th>
-                <th className="py-3 px-4">Total JP</th>
-                <th className="py-3 px-4">Dibutuhkan (24 JP)</th>
-                <th className="py-3 px-4">Tersedia</th>
-                <th className="py-3 px-4">Status Formasi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0] text-xs">
-              {kebutuhanGuru.map((row) => {
-                const totalJp = row.rombel * row.jamPerMinggu;
-                const butuh = Math.ceil(totalJp / 24);
-                const selisih = row.guruTersedia - butuh;
-                return (
-                  <tr key={row.id}>
-                    <td className="py-3 px-4 font-semibold text-[#1F2A37]">{row.mapelJurusan}</td>
-                    <td className="py-3 px-4 tabular-nums">{row.rombel}</td>
-                    <td className="py-3 px-4 tabular-nums">{totalJp} JP</td>
-                    <td className="py-3 px-4 font-semibold tabular-nums">{butuh} Guru</td>
-                    <td className="py-3 px-4 tabular-nums">{row.guruTersedia} Guru</td>
-                    <td className="py-3 px-4">
-                      <StatusBadge tone={selisih >= 0 ? 'success' : 'danger'}>
-                        {selisih === 0 ? 'Ideal (0)' : selisih > 0 ? `Lebih (+${selisih})` : `Kurang (${selisih})`}
-                      </StatusBadge>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

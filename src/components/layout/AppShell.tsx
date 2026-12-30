@@ -18,13 +18,13 @@ import {
   MessageSquare,
   Search,
   Settings,
-  ShieldCheck,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { useSimpeg } from '../../context/SimpegContext';
 import { UserRole } from '../../types/simpeg';
+import { isMessageVisibleToUser } from '../../utils/kepegawaian';
 
 export type PageKey =
   | 'dashboard'
@@ -59,13 +59,15 @@ export const AppShell: React.FC<{
   onGlobalSearch: (q: string) => void;
   children: React.ReactNode;
 }> = ({ activePage, onNavigate, globalSearch, onGlobalSearch, children }) => {
-  const { currentUser, currentPegawai, settings, cuti, dokumen, pesan, logout } = useSimpeg();
+  const { currentUser, currentPegawai, settings, cuti, dokumen, pesan, syncStatus, gasUrl, logout } = useSimpeg();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const role = currentUser?.role ?? 'user';
   const pendingCuti = cuti.filter((c) => c.status === 'diajukan').length;
   const pendingDoc = dokumen.filter((d) => d.statusVerifikasi === 'menunggu').length;
-  const unreadPesan = pesan.filter((p) => !p.dibaca).length;
+  const unreadPesan = pesan.filter(
+    (p) => !p.dibaca && isMessageVisibleToUser(p, currentUser, currentPegawai)
+  ).length;
 
   const navItems: NavItem[] = [
     { key: 'dashboard', label: 'Dashboard Utama', icon: <LayoutDashboard className="w-[18px] h-[18px]" />, roles: ['super_admin', 'admin', 'user'], group: 'DASHBOARD' },
@@ -97,8 +99,8 @@ export const AppShell: React.FC<{
     <div className="flex flex-col h-full text-[#E2E8F0]">
       <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#0B4F9E] border border-[#F2B705]/40 flex items-center justify-center shadow-md shrink-0">
-            <ShieldCheck className="w-6 h-6 text-[#F2B705]" />
+          <div className="w-10 h-10 rounded-xl bg-white p-1 border border-[#F2B705]/60 flex items-center justify-center shadow-md shrink-0">
+            <img src="./logo-smkn3.png" alt="Logo SMKN 3 Tangerang" className="w-full h-full object-contain" />
           </div>
           <div className="min-w-0">
             <div className="font-display font-semibold text-sm text-white truncate">
@@ -215,27 +217,58 @@ export const AppShell: React.FC<{
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="relative max-w-md w-full hidden sm:block">
-              <Search className="w-4 h-4 text-[#5B6B7C] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={globalSearch}
-                onChange={(e) => {
-                  onGlobalSearch(e.target.value);
-                  if (role !== 'user' && activePage !== 'pegawai' && e.target.value.trim()) {
-                    onNavigate('pegawai');
-                  }
-                }}
-                placeholder="Cari NIP, nama guru, atau berkas..."
-                className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#0B4F9E]"
-              />
-            </div>
+            {role !== 'user' ? (
+              <div className="relative max-w-md w-full hidden sm:block">
+                <Search className="w-4 h-4 text-[#5B6B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => {
+                    onGlobalSearch(e.target.value);
+                    if (activePage !== 'pegawai' && e.target.value.trim()) {
+                      onNavigate('pegawai');
+                    }
+                  }}
+                  placeholder="Cari NIP, nama guru, atau berkas..."
+                  className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#0B4F9E]"
+                />
+              </div>
+            ) : (
+              <div className="hidden sm:flex items-center gap-2 text-xs font-medium text-[#5B6B7C]">
+                <span className="px-2.5 py-1 rounded-md bg-[#EEF5FC] text-[#0B4F9E] font-semibold">
+                  Portal Layanan Pegawai
+                </span>
+                <span className="truncate">{currentPegawai?.jabatan ?? settings.namaSekolah}</span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#E8F8F0] text-[#167A45] border border-[#BBEBD0]">
-              <span className="w-2 h-2 rounded-full bg-[#1E9E5A]" />
-              Sinkron Lokal Aktif
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                syncStatus === 'error'
+                  ? 'bg-[#FDECEC] text-[#C53030] border-[#F8C2C2]'
+                  : syncStatus === 'syncing'
+                  ? 'bg-[#FEF8E7] text-[#9A6700] border-[#F8DF9C]'
+                  : 'bg-[#E8F8F0] text-[#167A45] border-[#BBEBD0]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  syncStatus === 'error'
+                    ? 'bg-[#D64545]'
+                    : syncStatus === 'syncing'
+                    ? 'bg-[#E8A317]'
+                    : 'bg-[#1E9E5A]'
+                }`}
+              />
+              {gasUrl
+                ? syncStatus === 'syncing'
+                  ? 'Menyinkronkan Drive...'
+                  : syncStatus === 'error'
+                  ? 'Gagal Sinkron Drive'
+                  : 'Google Drive Aktif'
+                : 'Sinkron Lokal Aktif'}
             </span>
             <button
               type="button"
